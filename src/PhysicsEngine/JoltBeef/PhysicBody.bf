@@ -14,8 +14,20 @@ class PhysicBody
 	public Vector3 Velocity;
 	public JPH_Quat Rotation;
 	public Object UserData;
+	public bool IsCharacterProxy;
 
 	protected PhysicEngine3D engine;
+}
+
+class CharacterProxyPhysic : PhysicBody
+{
+	public CharacterPhysic Character;
+
+	public this(PhysicEngine3D e)
+	{
+		engine = e;
+		IsCharacterProxy = true;
+	}
 }
 
 class CapsulePhysic : PhysicBody
@@ -33,11 +45,26 @@ class CharacterPhysic
 {
 	public JPH_CharacterVirtual* Virtual;
 	public int ID;
+	public JPH_BodyID InnerBodyID;
+	public CharacterProxyPhysic Proxy;
 
 	public Vector3 Position;
 	public Vector3 Velocity;
 	public JPH_Quat Rotation;
-	public Object UserData;
+
+	Object userData;
+
+	public Object UserData
+	{
+		get => userData;
+		set
+		{
+			userData = value;
+
+			if(Proxy != null)
+				Proxy.UserData = value;
+		}
+	}
 
 	public float Height;
 	public float Radius;
@@ -49,6 +76,17 @@ class CharacterPhysic
 	public this(PhysicEngine3D e)
 	{
 		engine = e;
+	}
+
+	public void SyncProxy()
+	{
+		if(Proxy == null)
+			return;
+
+		Proxy.Position = Position;
+		Proxy.Rotation = Rotation;
+		Proxy.Velocity = Velocity;
+		Proxy.UserData = userData;
 	}
 }
 

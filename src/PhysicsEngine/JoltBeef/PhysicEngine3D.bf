@@ -49,7 +49,8 @@ class PhysicEngine3D
 		public static JPH_ObjectLayer MOVING = 1;
 		public static JPH_ObjectLayer PLAYER = 2;
 		public static JPH_ObjectLayer SENSOR = 3;
-		public static JPH_ObjectLayer NUM_LAYERS = 4;
+		public static JPH_ObjectLayer CHARACTER = 4;
+		public static JPH_ObjectLayer NUM_LAYERS = 5;
 	};
 
 	public struct BroadPhaseLayers
@@ -58,12 +59,13 @@ class PhysicEngine3D
 		public static JPH_BroadPhaseLayer MOVING = 1;
 		public static JPH_BroadPhaseLayer PLAYER = 2;
 		public static JPH_BroadPhaseLayer SENSOR = 3;
-		public static int NUM_LAYERS = 4;
+		public static JPH_BroadPhaseLayer CHARACTER = 4;
+		public static int NUM_LAYERS = 5;
 	};
 
 	public const uint32 ALL_LAYERS = 0xFFFFFFFF;
 
-	public uint32[4] LayerCollisionMasks = .(ALL_LAYERS, ALL_LAYERS, ALL_LAYERS, ALL_LAYERS);
+	public uint32[5] LayerCollisionMasks = .(ALL_LAYERS & ~(1u << 4), ALL_LAYERS & ~(1u << 4), ALL_LAYERS & ~(1u << 4), ALL_LAYERS & ~(1u << 4), 0);
 
 	bool initialized;
 	JPH_JobSystem* jobSystem;
@@ -80,6 +82,7 @@ class PhysicEngine3D
 	public Event<delegate void(float)> OnFixedStep = default;
 
 	public float FixedDeltaTime => cDeltaTime;
+	public float InterpolationAlpha => cDeltaTime > 0.0f ? timeAccumulator / cDeltaTime : 0.0f;
 	public JPH_PhysicsSystem* System => system;
 
 	public this()
@@ -95,6 +98,13 @@ class PhysicEngine3D
 		{
 			if(character.Virtual != null)
 				JPH_CharacterBase_Destroy((JPH_CharacterBase*)character.Virtual);
+
+			if(character.Proxy != null)
+			{
+				character.Proxy.Character = null;
+				delete character.Proxy;
+				character.Proxy = null;
+			}
 
 			delete character;
 		}
@@ -145,6 +155,7 @@ class PhysicEngine3D
 		JPH_BroadPhaseLayerInterfaceTable_MapObjectToBroadPhaseLayer(broadPhaseLayerInterfaceTable, Layers.MOVING, BroadPhaseLayers.MOVING);
 		JPH_BroadPhaseLayerInterfaceTable_MapObjectToBroadPhaseLayer(broadPhaseLayerInterfaceTable, Layers.PLAYER, BroadPhaseLayers.PLAYER);
 		JPH_BroadPhaseLayerInterfaceTable_MapObjectToBroadPhaseLayer(broadPhaseLayerInterfaceTable, Layers.SENSOR, BroadPhaseLayers.SENSOR);
+		JPH_BroadPhaseLayerInterfaceTable_MapObjectToBroadPhaseLayer(broadPhaseLayerInterfaceTable, Layers.CHARACTER, BroadPhaseLayers.CHARACTER);
 
 		JPH_ObjectVsBroadPhaseLayerFilter* objectVsBroadPhaseLayerFilter = JPH_ObjectVsBroadPhaseLayerFilterTable_Create(broadPhaseLayerInterfaceTable,
 			(uint32)BroadPhaseLayers.NUM_LAYERS, objectLayerPairFilterTable, (uint32)Layers.NUM_LAYERS);
@@ -433,6 +444,8 @@ class PhysicEngine3D
 		settings.base.maxSlopeAngle = maxSlopeAngle * DEG2RAD;
 		settings.base.supportingVolume.normal = .(0, 1, 0);
 		settings.base.supportingVolume.distance = -radius;
+		settings.innerBodyShape = (JPH_Shape*)capsuleShape;
+		settings.innerBodyLayer = Layers.CHARACTER;
 		settings.mass = 80.0f;
 		settings.maxStrength = 500.0f;
 		settings.penetrationRecoverySpeed = 0.2f;
@@ -449,6 +462,7 @@ class PhysicEngine3D
 		CharacterPhysic result = new .(this);
 		result.Virtual = character;
 		result.ID = (.)JPH_CharacterVirtual_GetID(character);
+		result.InnerBodyID = JPH_CharacterVirtual_GetInnerBodyID(character);
 		result.Position = position;
 		result.Velocity = default;
 		result.Rotation = rotation;
@@ -456,6 +470,17 @@ class PhysicEngine3D
 		result.Radius = radius;
 		result.Layer = layer;
 		result.IsGrounded = false;
+
+		if(result.InnerBodyID != 0)
+		{
+			result.Proxy = new .(this);
+			result.Proxy.ID = result.InnerBodyID;
+			result.Proxy.Character = result;
+			result.Proxy.Position = result.Position;
+			result.Proxy.Rotation = result.Rotation;
+			result.SyncProxy();
+		}
+
 		characters.Add(result);
 		return result;
 	}
@@ -467,6 +492,13 @@ class PhysicEngine3D
 
 		if(character.Virtual != null)
 			JPH_CharacterBase_Destroy((JPH_CharacterBase*)character.Virtual);
+
+		if(character.Proxy != null)
+		{
+			character.Proxy.Character = null;
+			delete character.Proxy;
+			character.Proxy = null;
+		}
 
 		characters.Remove(character);
 		delete character;
@@ -484,6 +516,11 @@ class PhysicEngine3D
 			JPH_CharacterVirtual_SetRotation(character.Virtual, rotation);
 
 		character.Position = position;
+
+		if(rotation != null)
+			character.Rotation = *rotation;
+
+		character.SyncProxy();
 	}
 
 	public void SetCharacterVelocity(CharacterPhysic character, Vector3 velocity)
@@ -494,6 +531,7 @@ class PhysicEngine3D
 		JPH_Vec3 v = velocity;
 		JPH_CharacterVirtual_SetLinearVelocity(character.Virtual, &v);
 		character.Velocity = velocity;
+		character.SyncProxy();
 	}
 
 	public Vector3 GetCharacterVelocity(CharacterPhysic character)
@@ -544,6 +582,7 @@ class PhysicEngine3D
 		character.Rotation = rotation;
 
 		character.IsGrounded = JPH_CharacterBase_IsSupported((JPH_CharacterBase*)character.Virtual);
+		character.SyncProxy();
 	}
 
 	public Vector3 GetCharacterGroundNormal(CharacterPhysic character)
@@ -577,6 +616,15 @@ class PhysicEngine3D
 		for(var body in bodies)
 			if((JPH_BodyID)body.ID == bodyID)
 				return body;
+
+		for(var character in characters)
+		{
+			if(character.InnerBodyID != bodyID || character.Proxy == null)
+				continue;
+
+			character.SyncProxy();
+			return character.Proxy;
+		}
 
 		return null;
 	}

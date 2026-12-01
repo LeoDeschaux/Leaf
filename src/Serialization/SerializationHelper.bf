@@ -309,8 +309,6 @@ class SerializationHelper
 
 		df["Type"] = entity.GetType().ToString(.. scope .());
 
-		Log.Message(entity.GetType().ToString(.. scope .()));
-
 		for (var field in entity.GetType().GetFields())
 		{
 			if(!field.IsInstanceField)
@@ -328,8 +326,6 @@ class SerializationHelper
 				if(shouldBeIgnored)
 					continue;
 			}
-
-			Log.Message(field.Name);
 
 			T* GetValuePtr<T>()
 			{
@@ -354,7 +350,6 @@ class SerializationHelper
 			if(field.FieldType == typeof(bool))
 			{
 				df[field.Name] = *GetValuePtr<bool>();
-				Log.Message(scope $"(AutoSer) {field.Name} {*GetValuePtr<bool>()}");
 				continue;
 			}
 
@@ -398,7 +393,6 @@ class SerializationHelper
 			if(!field.FieldType.IsGenericType &&
 				(field.FieldType.IsSubtypeOf(typeof(Object)) || field.FieldType.IsInterface))
 			{
-				Log.Message(field.FieldType.GetName(.. scope .()), .DarkMagenta);
 				//df[field.Name] = BJSON.Models.JsonObject();
 				//AutoSaveField(*(Object*)field.GetValueReference(entity).Get().DataPtr, df[field.Name].AsObject(), true);
 
@@ -443,11 +437,6 @@ class SerializationHelper
 		DataTypesFlags ignoreFlags = .NONE, List<Type> ignoreTypes = null, bool unwrap = true,
 		delegate bool(FieldInfo) Conditional = null)
 	{
-		Log.Message("---");
-		Log.Message(scope $"trying to load (name:{objectName})");
-
-		Log.Message(df.ToString(.. scope .()));
-
 		var entity;
 		var df;
 
@@ -456,7 +445,6 @@ class SerializationHelper
 			df = df[objectName].AsObject();
 
 		String s = scope String((StringView)df["Type"]);
-		Log.Message(scope $"trying to load (type string:{s})");
 
 		Type type = Utils.ConvertStringToType(s);
 
@@ -465,8 +453,6 @@ class SerializationHelper
 			Log.Error(scope $"ERROR - type not found {objectName}");
 			return null;
 		}
-
-		Log.Message(scope $"trying to load (type:{type})");
 
 		if(entity == null)
 			entity = type.CreateObject().Get();
@@ -488,8 +474,6 @@ class SerializationHelper
 				if(shouldBeIgnored)
 					continue;
 			}
-
-			Log.Message(field.Name);
 
 			T* GetValuePtr<T>()
 			{
@@ -563,8 +547,6 @@ class SerializationHelper
 			if(!field.FieldType.IsGenericType &&
 				(field.FieldType.IsSubtypeOf(typeof(Object)) || field.FieldType.IsInterface))
 			{
-				Log.Message(field.FieldType.GetName(.. scope .()), .DarkMagenta);
-
 				var variant = field.GetValueReference(entity).Get();
 
 				if(df[field.Name].IsNull())

@@ -37,6 +37,16 @@ struct PhysicShapeCastContext
 	public List<JPH_ShapeCastResult> Hits;
 }
 
+struct PhysicBodyFilterContext
+{
+	public JPH_BodyID BodyID;
+}
+
+struct PhysicLayerFilterContext
+{
+	public uint32 LayerMask;
+}
+
 class PhysicEngine3D
 {
 	public static PhysicEngine3D Active;
@@ -66,6 +76,10 @@ class PhysicEngine3D
 	public const uint32 ALL_LAYERS = 0xFFFFFFFF;
 
 	public uint32[5] LayerCollisionMasks = .(ALL_LAYERS & ~(1u << 4), ALL_LAYERS & ~(1u << 4), ALL_LAYERS & ~(1u << 4), ALL_LAYERS & ~(1u << 4), 0);
+
+	static JPH_BodyFilter_Procs bodyFilterProcs;
+	static JPH_ObjectLayerFilter_Procs layerFilterProcs;
+	static bool queryFiltersInitialized;
 
 	bool initialized;
 	JPH_JobSystem* jobSystem;
@@ -652,6 +666,42 @@ class PhysicEngine3D
 		return (layerMask & LayerBit(layer)) != 0;
 	}
 
+	static void EnsureQueryFilters()
+	{
+		if(queryFiltersInitialized)
+			return;
+
+		bodyFilterProcs.ShouldCollide = => BodyFilterShouldCollide;
+		bodyFilterProcs.ShouldCollideLocked = => BodyFilterShouldCollideLocked;
+		JPH_BodyFilter_SetProcs(&bodyFilterProcs);
+
+		layerFilterProcs.ShouldCollide = => LayerFilterShouldCollide;
+		JPH_ObjectLayerFilter_SetProcs(&layerFilterProcs);
+
+		queryFiltersInitialized = true;
+	}
+
+	[CLink]
+	static bool BodyFilterShouldCollide(void* userData, JPH_BodyID bodyID)
+	{
+		var context = (PhysicBodyFilterContext*)userData;
+		return bodyID != context.BodyID;
+	}
+
+	[CLink]
+	static bool BodyFilterShouldCollideLocked(void* userData, JPH_Body* body)
+	{
+		var context = (PhysicBodyFilterContext*)userData;
+		return JPH_Body_GetID(body) != context.BodyID;
+	}
+
+	[CLink]
+	static bool LayerFilterShouldCollide(void* userData, JPH_ObjectLayer layer)
+	{
+		var context = (PhysicLayerFilterContext*)userData;
+		return (context.LayerMask & LayerBit(layer)) != 0;
+	}
+
 	public bool Raycast(Vector3 origin, Vector3 direction, float maxDistance, out PhysicRaycastHit hit,
 		uint32 layerMask = ALL_LAYERS, PhysicBody ignore = null)
 	{
@@ -662,53 +712,59 @@ class PhysicEngine3D
 			return false;
 
 		Vector3 dir = direction / length;
-		Vector3 start = origin;
-		float remaining = maxDistance;
 		JPH_NarrowPhaseQuery* query = JPH_PhysicsSystem_GetNarrowPhaseQuery(system);
 
-		for(int attempt = 0; attempt < 32; attempt++)
+		EnsureQueryFilters();
+
+		PhysicLayerFilterContext layerContext = .();
+		layerContext.LayerMask = layerMask;
+		JPH_ObjectLayerFilter* layerFilter = null;
+
+		if(layerMask != ALL_LAYERS)
+			layerFilter = JPH_ObjectLayerFilter_Create(&layerContext);
+
+		defer { if(layerFilter != null) JPH_ObjectLayerFilter_Destroy(layerFilter); }
+
+		PhysicBodyFilterContext bodyContext = .();
+		JPH_BodyFilter* bodyFilter = null;
+
+		if(ignore != null)
 		{
-			if(remaining <= 0.0001f)
-				return false;
-
-			JPH_RVec3 rayOrigin = start;
-			JPH_Vec3 rayDirection = dir * remaining;
-			JPH_RayCastResult result = default;
-
-			if(!JPH_NarrowPhaseQuery_CastRay(query, &rayOrigin, &rayDirection, &result, null, null, null))
-				return false;
-
-			float distance = result.fraction * remaining;
-			Vector3 point = start + dir * distance;
-			var body = FindBody(result.bodyID);
-
-			bool accepted = body != null && (ignore == null || body != ignore) && MatchesLayer(result.bodyID, layerMask);
-
-			if(accepted)
-			{
-				Vector3 normal = .(0, 1, 0);
-				JPH_RVec3 worldPoint = point;
-				JPH_BodyLockRead bodyLock = default;
-				JPH_BodyLockInterface* lockInterface = JPH_PhysicsSystem_GetBodyLockInterface(system);
-				JPH_BodyLockInterface_LockRead(lockInterface, result.bodyID, &bodyLock);
-				if(bodyLock.body != null)
-					JPH_Body_GetWorldSpaceSurfaceNormal(bodyLock.body, result.subShapeID2, &worldPoint, &normal);
-				JPH_BodyLockInterface_UnlockRead(lockInterface, &bodyLock);
-
-				hit.Body = body;
-				hit.BodyID = result.bodyID;
-				hit.Point = point;
-				hit.Normal = normal;
-				hit.Distance = maxDistance - remaining + distance;
-				return true;
-			}
-
-			float advance = Math.Min(distance + 0.01f, remaining);
-			start += dir * advance;
-			remaining -= advance;
+			bodyContext.BodyID = (JPH_BodyID)ignore.ID;
+			bodyFilter = JPH_BodyFilter_Create(&bodyContext);
 		}
 
-		return false;
+		defer { if(bodyFilter != null) JPH_BodyFilter_Destroy(bodyFilter); }
+
+		JPH_RVec3 rayOrigin = origin;
+		JPH_Vec3 rayDirection = dir * maxDistance;
+		JPH_RayCastResult result = default;
+
+		if(!JPH_NarrowPhaseQuery_CastRay(query, &rayOrigin, &rayDirection, &result, null, layerFilter, bodyFilter))
+			return false;
+
+		var body = FindBody(result.bodyID);
+		if(body == null)
+			return false;
+
+		float distance = result.fraction * maxDistance;
+		Vector3 point = origin + dir * distance;
+
+		Vector3 normal = .(0, 1, 0);
+		JPH_RVec3 worldPoint = point;
+		JPH_BodyLockRead bodyLock = default;
+		JPH_BodyLockInterface* lockInterface = JPH_PhysicsSystem_GetBodyLockInterface(system);
+		JPH_BodyLockInterface_LockRead(lockInterface, result.bodyID, &bodyLock);
+		if(bodyLock.body != null)
+			JPH_Body_GetWorldSpaceSurfaceNormal(bodyLock.body, result.subShapeID2, &worldPoint, &normal);
+		JPH_BodyLockInterface_UnlockRead(lockInterface, &bodyLock);
+
+		hit.Body = body;
+		hit.BodyID = result.bodyID;
+		hit.Point = point;
+		hit.Normal = normal;
+		hit.Distance = distance;
+		return true;
 	}
 
 	[CLink]
@@ -813,13 +869,36 @@ class PhysicEngine3D
 
 		JPH_CastShapeResultCallback callback = => ShapeCastCollector;
 		JPH_NarrowPhaseQuery* query = JPH_PhysicsSystem_GetNarrowPhaseQuery(system);
+
+		EnsureQueryFilters();
+
+		PhysicLayerFilterContext layerContext = .();
+		layerContext.LayerMask = layerMask;
+		JPH_ObjectLayerFilter* layerFilter = null;
+
+		if(layerMask != ALL_LAYERS)
+			layerFilter = JPH_ObjectLayerFilter_Create(&layerContext);
+
+		defer { if(layerFilter != null) JPH_ObjectLayerFilter_Destroy(layerFilter); }
+
+		PhysicBodyFilterContext bodyContext = .();
+		JPH_BodyFilter* bodyFilter = null;
+
+		if(ignore != null)
+		{
+			bodyContext.BodyID = (JPH_BodyID)ignore.ID;
+			bodyFilter = JPH_BodyFilter_Create(&bodyContext);
+		}
+
+		defer { if(bodyFilter != null) JPH_BodyFilter_Destroy(bodyFilter); }
+
 		JPH_NarrowPhaseQuery_CastShape2(query, shape, &transform, &sweep, &settings, &baseOffset,
-			.AllHitSorted, callback, &context, null, null, null, null);
+			.AllHitSorted, callback, &context, null, layerFilter, bodyFilter, null);
 
 		for(var result in context.Hits)
 		{
 			var body = FindBody(result.bodyID2);
-			if(body == null || (ignore != null && body == ignore) || !MatchesLayer(result.bodyID2, layerMask))
+			if(body == null)
 				continue;
 
 			hit.Body = body;

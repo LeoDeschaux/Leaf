@@ -33,6 +33,7 @@ namespace Leaf;
 class GameEngine
 {
  	public static GameEngine Self;
+	public static bool Headless = false;
 
 	public static BaseScene CurrentScene = null;
 	private static RenderTexture2D RenderTexture;
@@ -87,6 +88,9 @@ class GameEngine
 
 		SetConfigFlags((int32)ConfigFlags.FLAG_WINDOW_RESIZABLE);
 
+		if(Headless)
+			SetConfigFlags((int32)ConfigFlags.FLAG_WINDOW_HIDDEN);
+
 		//SetConfigFlags(ConfigFlags.FLAG_VSYNC_HINT);
 		//set_target_fps(get_monitor_refresh_rate(get_current_monitor()));
 
@@ -95,7 +99,9 @@ class GameEngine
 		LoadPreferences();
 
 		InitWindow(windowWidth, windowHeight, scope $"Title");
-		InitAudioDevice();
+
+		if(!Headless)
+			InitAudioDevice();
 
 #if USE_IMGUI
 		rlCImGuiBeef.rlCImGuiSetup();
@@ -107,11 +113,14 @@ class GameEngine
 #endif
 
 		//GetMonitorPosition(0);
-		SetWindowMonitor((int32)preferences["CurrentMonitor"]);
-		SetWindowFocused();
+		if(!Headless)
+		{
+			SetWindowMonitor((int32)preferences["CurrentMonitor"]);
+			SetWindowFocused();
 
-		if(preferences["IsMaximized"])
-			MaximizeWindow();
+			if(preferences["IsMaximized"])
+				MaximizeWindow();
+		}
 
 		RenderTexture = LoadRenderTexture(windowWidth, windowHeight);
 
@@ -121,7 +130,10 @@ class GameEngine
 
 	public ~this()
 	{
-		SavePreferences();
+		if(Headless)
+			delete preferences;
+		else
+			SavePreferences();
 
 		DebugDrawCalls.Clear();
 
@@ -138,7 +150,8 @@ class GameEngine
 #endif
 		AssetLoader.Unload();
 
-		CloseAudioDevice();
+		if(!Headless)
+			CloseAudioDevice();
 		CloseWindow();
 	}
 

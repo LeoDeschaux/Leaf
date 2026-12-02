@@ -9,6 +9,8 @@ namespace Leaf;
 
 public class Utils
 {
+	public static function Type(StringView) TypeLookup;
+
 	public static List<T> ToList<T>(IEnumerator<T> enumerator)
 	{
 		List<T> list = new .();
@@ -36,6 +38,14 @@ public class Utils
 
 	public static Type ConvertStringToType(StringView strType)
 	{
+		if(TypeLookup != null)
+		{
+			var resolved = TypeLookup(strType);
+
+			if(resolved != null)
+				return resolved;
+		}
+
 		for(Type t in Type.Enumerator())
 		{
 			if(strType == t.ToString(.. scope .()))

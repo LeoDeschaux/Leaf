@@ -412,6 +412,18 @@ class PhysicEngine3D
 	public PhysicBody GenerateShape(JPH_Shape* shape, Vector3 position, Vector3 velocity, JPH_Quat* rotation = null,
 		float gravityFactor = 1.0f, JPH_MotionType motionType = .Dynamic, JPH_ObjectLayer layers = Layers.MOVING)
 	{
+		return CreateBodyFromShape(shape, position, velocity, rotation, gravityFactor, motionType, layers, true);
+	}
+
+	public PhysicBody GenerateShapeRetained(JPH_Shape* shape, Vector3 position, Vector3 velocity, JPH_Quat* rotation = null,
+		float gravityFactor = 1.0f, JPH_MotionType motionType = .Dynamic, JPH_ObjectLayer layers = Layers.MOVING)
+	{
+		return CreateBodyFromShape(shape, position, velocity, rotation, gravityFactor, motionType, layers, false);
+	}
+
+	PhysicBody CreateBodyFromShape(JPH_Shape* shape, Vector3 position, Vector3 velocity, JPH_Quat* rotation,
+		float gravityFactor, JPH_MotionType motionType, JPH_ObjectLayer layers, bool releaseShape)
+	{
 		if(shape == null)
 			return null;
 
@@ -420,13 +432,17 @@ class PhysicEngine3D
 
 		if(settings == null)
 		{
-			JPH_Shape_Destroy(shape);
+			if(releaseShape)
+				JPH_Shape_Destroy(shape);
+
 			return null;
 		}
 
 		int id = (.)JPH_BodyInterface_CreateAndAddBody(BodyInterface, settings, JPH_Activation.Activate);
 		JPH_BodyCreationSettings_Destroy(settings);
-		JPH_Shape_Destroy(shape);
+
+		if(releaseShape)
+			JPH_Shape_Destroy(shape);
 
 		JPH_Vec3 vel = velocity;
 		JPH_BodyInterface_SetLinearVelocity(BodyInterface, (.)id, &vel);

@@ -247,7 +247,9 @@ class UdpPeer : Leaf.Entity
 
 	protected static Result<SockAddr_in, Socket.SocketError> ResolveIPv4(StringView host, int32 port)
 	{
-		var lookup = Socket.GetAddrInfo(host, (uint16)port);
+		String hostCopy = scope String(host);
+		hostCopy.EnsureNullTerminator();
+		var lookup = Socket.GetAddrInfo(StringView(hostCopy.Ptr, hostCopy.Length), (uint16)port);
 		if (lookup case .Err(let err))
 			return .Err(err);
 
